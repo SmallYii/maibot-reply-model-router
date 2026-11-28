@@ -6,39 +6,6 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 - 当前版本：**1.0.3**
 - 依赖：MaiBot SDK 2.20+，宿主 1.4.x
 
-## v1.0.3 改了什么（配置界面体验）
-
-1. **模型改成下拉选择**：配置文件里的模型字段现在会从宿主 `model_catalog.toml`
-   自动生成选项，WebUI 里直接下拉选，不用再手打模型标识符（打错了只会在运行期告警）。
-   embedding / rerank 这类非对话模型不会出现在下拉里。
-2. **逐群 / 逐 QQ 改成一行一条的列表**：以前是 `键名/值` 的裸键值编辑器
-   （要自己填 `"群号" = "模型名"`），现在是列表，每行两个框——
-   **模型**（下拉）和 **群号**（或 **QQ 号**）。看不懂 TOML 也能配。
-3. **默认模型默认为「跟随全局」**：`default_group_model` / `default_private_model`
-   在配置里存为 `__follow_global__`，WebUI 下拉里显示为「（跟随全局模型）」。
-   选它 = 不改写，行为等价于关掉这一层覆盖。
-   （说明：MaiBot 前端用的 Radix Select 不允许 `value` 为空字符串，直接放一个空选项
-   会让整个插件设置页崩掉，所以这里用哨兵值，插件读取时再折回空串。）
-4. 升级兼容：旧版 `[routing.group_models]` 表 / `[routing.private_models]` 表
-   在读取时会被自动转成新列表结构；旧配置里的空串默认值也会自动折成
-   `__follow_global__`，不用手工改配置。
-
-## v1.0.2 修复了什么
-
-1. **数据库路径自动探测**（这就是之前“失效”的根因）
-   MaiBot 把主库从 `/MaiMBot/data/MaiBot.db` 换成了按实例存放的
-   `/MaiMBot/bots/<bot_id>/data/MaiBot.db`。旧版把路径写死成前者，sqlite 打不开 →
-   `session_id` 解析不出群号 → 每条消息都 `kind=unknown` → 路由静默不生效。
-   现在 `database_path` 留空即自动按 `/MaiMBot/bots/*/data/MaiBot.db` →
-   `/MaiMBot/data/MaiBot.db` 顺序探测，多个实例时取最近修改的那个。
-2. **数据库打不开不再静默**
-   旧版用 `logger.debug`，日志里看不到；现在打 `warning` 且只打一次。
-3. **模型名校验**
-   新增 `validate_model`（默认开）。改写前会读 host 的 `model_catalog.toml`，
-   目标模型不存在时只告警并跳过改写，而不是让 replyer 拿着一个不存在的模型名去请求。
-4. 默认值修正：`gemini-3.8-flash | A6` 这种带 provider 后缀的写法在模型目录里
-   并不存在（目录里叫 `gemini-3.8-flash`），已改正。
-
 ## 配置
 
 平时用 WebUI 的表单就够了；手改 `config.toml` 时是：
