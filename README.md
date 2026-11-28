@@ -5,7 +5,6 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 - 插件 ID：`local.reply-model-router`
 - 当前版本：**1.0.3**
 - 依赖：MaiBot SDK 2.20+，宿主 1.4.x
-- 许可证：[MIT](LICENSE)
 
 ## v1.0.3 改了什么（配置界面体验）
 
@@ -104,7 +103,3 @@ qq_id = "3395089589"
 1. 从 [Releases](https://github.com/SmallYii/maibot-reply-model-router/releases) 下载最新 zip；
 2. MaiBot WebUI →「插件」→ 上传插件（或解压到 `plugins/maibot-reply-model-router/`）；
 3. 重启后日志出现 `群聊/私聊回复模型路由已加载 (v1.0.3)` 即成功，插件设置页可直接下拉选模型。
-
-## 许可证
-
-[MIT](LICENSE) © 2026 SmallYii
