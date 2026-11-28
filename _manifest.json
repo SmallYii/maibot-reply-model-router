@@ -1,0 +1,34 @@
+{
+  "manifest_version": 2,
+  "id": "local.reply-model-router",
+  "version": "1.0.3",
+  "name": "群聊/私聊回复模型路由",
+  "description": "按群聊、私聊或指定会话为 replyer 选择不同模型，并可为严格模型合并多条 system 消息；不修改 MaiBot 核心代码。",
+  "author": {
+    "name": "SmallYii",
+    "url": "https://github.com/SmallYii"
+  },
+  "license": "MIT",
+  "urls": {
+    "repository": "https://github.com/SmallYii/maibot-reply-model-router",
+    "issues": "https://github.com/SmallYii/maibot-reply-model-router/issues",
+    "documentation": "https://github.com/SmallYii/maibot-reply-model-router#readme"
+  },
+  "host_application": {
+    "min_version": "1.4.0",
+    "max_version": "1.4.99"
+  },
+  "sdk": {
+    "min_version": "2.20.0",
+    "max_version": "2.99.99"
+  },
+  "dependencies": [],
+  "capabilities": [],
+  "plugin_type": "extension",
+  "i18n": {
+    "default_locale": "zh-CN",
+    "supported_locales": [
+      "zh-CN"
+    ]
+  }
+}
