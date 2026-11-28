@@ -33,11 +33,11 @@ private_models = []           # 逐行添加：{ model = "模型名", qq_id = "Q
 ```toml
 [[routing.group_models]]
 model = "glm-5.3-flash"
-group_id = "1015610655"
+group_id = "QQ群号"
 
 [[routing.private_models]]
 model = "gemini-3.8-flash"
-qq_id = "3395089589"
+qq_id = "QQ号"
 ```
 
 优先级：`group_models[群号]` > `default_group_model`；私聊同理。留空表示不覆盖全局。
