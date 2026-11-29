@@ -6,16 +6,6 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 - 当前版本：**1.0.4**
 - 依赖：MaiBot SDK 2.20+，宿主 1.4.x
 
-## 1.0.4 修复：装到别的机器上没有模型下拉
-
-1.0.3 只认 `/MaiMBot/host/model_catalog.toml` 和 `/MaiMBot/config/model_catalog.toml`，
-部署目录不一样就读不到模型，下拉框是空的。1.0.4 改为依次尝试：
-`MAIBOT_MODEL_CATALOG` 环境变量 → `MAIBOT_HOME` 下的 `host/`、`config/` → 上面两个绝对路径 →
-从插件目录逐级向上找 `host/model_catalog.toml` 与 `config/model_catalog.toml`。
-
-读不到目录时不再显示内部占位值，模型字段降级为手动填写；设置页顶部新增只读的「模型目录」一栏，
-显示实际读取到的路径，显示「（未找到 model_catalog.toml）」时手动填模型名即可。
-
 ## 配置
 
 平时用 WebUI 的表单就够了；手改 `config.toml` 时是：
