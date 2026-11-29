@@ -3,8 +3,16 @@
 MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另外可为只接受单条 system 的上游合并多条 `SystemMessageItem`。不改 MaiBot 核心代码。
 
 - 插件 ID：`local.reply-model-router`
-- 当前版本：**1.0.4**
+- 当前版本：**1.0.5**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）
 - 依赖：MaiBot SDK 2.20+，宿主 1.4.x
+
+## 路径自动识别
+
+插件不写死 `/MaiMBot`：先推断 bot 实例目录（插件 `data_dir` 向上、插件自身目录向上、进程 cwd、
+`MAIBOT_BOT_DIR`/`MAIBOT_INSTANCE_DIR`/`MAIBOT_DATA_DIR`/`MAIBOT_HOME`/`MAIBOT_ROOT` 五个环境变量），
+再找 `data/MaiBot.db`、`host/model_catalog.toml`、`config/model_catalog.toml`。
+找不到数据库时日志会打印完整候选列表，也可以在配置里把 `database_path` 直接填成绝对路径；
+找不到模型目录时，模型字段会降级为手动填写，设置页顶部的「模型目录」一栏显示实际读取的路径。
 
 ## 配置
 
@@ -12,7 +20,7 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 ```toml
 [plugin]
-config_version = "1.0.4"
+config_version = "1.0.5"
 enabled = true
 database_path = ""            # 留空自动探测
 validate_model = true
@@ -60,7 +68,7 @@ qq_id = "QQ号"
 - 未命中：`replyer 模型路由未命中: session=... kind=group key='123456'`
 - 库找不到：`未找到 MaiBot 数据库(...)` → 检查 `database_path` 或 bot 实例目录
 - 模型名错：`路由目标模型 'xxx' 不在 host 模型目录中` → 对照 `model_catalog.toml`
-- 加载成功：`群聊/私聊回复模型路由已加载 (v1.0.4)`
+- 加载成功：`群聊/私聊回复模型路由已加载 (v1.0.5)`
 - 模型目录：设置页「模型目录」一栏显示实际读取的路径；显示「未找到」时模型需手动填写
 
 
@@ -68,4 +76,4 @@ qq_id = "QQ号"
 
 1. 从 [Releases](https://github.com/SmallYii/maibot-reply-model-router/releases) 下载最新 zip；
 2. MaiBot WebUI →「插件」→ 上传插件（或解压到 `plugins/maibot-reply-model-router/`）；
-3. 重启后日志出现 `群聊/私聊回复模型路由已加载 (v1.0.4)` 即成功，插件设置页可直接下拉选模型。
+3. 重启后日志出现 `群聊/私聊回复模型路由已加载 (v1.0.5)` 即成功，插件设置页可直接下拉选模型。

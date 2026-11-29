@@ -28,6 +28,7 @@ import sqlite3
 import time
 import tomllib
 from typing import Any, ClassVar, Dict, List, Optional, Tuple, cast
+from pathlib import Path
 
 from maibot_sdk import HookHandler, MaiBotPlugin
 
@@ -44,6 +45,85 @@ _CATALOG_CANDIDATES = (
     "/MaiMBot/host/model_catalog.toml",
     "/MaiMBot/config/model_catalog.toml",
 )
+# 部署目录不统一时用来兜底的环境变量
+_ROOT_ENV_VARS = (
+    "MAIBOT_BOT_DIR",
+    "MAIBOT_INSTANCE_DIR",
+    "MAIBOT_DATA_DIR",
+    "MAIBOT_HOME",
+    "MAIBOT_ROOT",
+)
+
+
+def _candidate_roots(ctx: Any = None) -> List[str]:
+    """列出可能的 bot 实例目录，用于拼 data/MaiBot.db 与 host/model_catalog.toml。
+
+    依次来自：插件运行时授予的 data_dir、插件自身目录（__file__）、进程 cwd、环境变量。
+    插件运行器的工作目录就是 bot 实例目录，所以 cwd 这条路最稳。
+    """
+    roots: List[str] = []
+
+    def add(value: Any) -> None:
+        try:
+            text = str(Path(value).expanduser().resolve())
+        except Exception:
+            return
+        if text and text != "/" and text not in roots:
+            roots.append(text)
+
+    data_dir = None
+    try:
+        data_dir = Path(ctx.paths.data_dir)  # <bot>/data/plugins/<plugin_id>
+    except Exception:
+        data_dir = None
+    if data_dir is not None:
+        for parent in list(data_dir.parents)[:5]:
+            add(parent)
+
+    here = Path(__file__).resolve()  # <bot>/plugins/<plugin>/plugin.py
+    for parent in list(here.parents)[:5]:
+        add(parent)
+
+    try:
+        add(Path.cwd())
+    except Exception:
+        pass
+
+    for name in _ROOT_ENV_VARS:
+        value = os.environ.get(name)
+        if value:
+            add(value)
+
+    return roots
+
+
+def _dedupe(paths: List[str]) -> List[str]:
+    seen: List[str] = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def _db_candidates(ctx: Any = None) -> List[str]:
+    """数据库候选路径：实例目录下的 data/MaiBot.db，加旧的绝对路径。"""
+    candidates: List[str] = []
+    for root in _candidate_roots(ctx):
+        candidates.append(str(Path(root) / "data" / "MaiBot.db"))
+        candidates.append(str(Path(root) / "MaiBot.db"))
+    for pattern in _DB_GLOBS:
+        candidates.extend(sorted(glob.glob(pattern)))
+    return _dedupe(candidates)
+
+
+def _catalog_candidates(ctx: Any = None) -> List[str]:
+    """模型目录候选路径：实例目录下的 host/、config/，加旧的绝对路径。"""
+    candidates: List[str] = []
+    for root in _candidate_roots(ctx):
+        candidates.append(str(Path(root) / "host" / "model_catalog.toml"))
+        candidates.append(str(Path(root) / "config" / "model_catalog.toml"))
+    candidates.extend(_CATALOG_CANDIDATES)
+    return _dedupe(candidates)
 
 
 class ReplyModelRouterPlugin(MaiBotPlugin):
@@ -59,7 +139,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.0.4)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.0.5)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)
@@ -91,8 +171,8 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
         candidates: List[str] = []
         if configured:
             candidates.append(configured)
-        for pattern in _DB_GLOBS:
-            candidates.extend(sorted(glob.glob(pattern)))
+        candidates.extend(_db_candidates(getattr(self, "ctx", None)))
+        candidates = _dedupe(candidates)
         # 多个实例时用最近修改的那个
         existing = [p for p in candidates if os.path.isfile(p)]
         if existing:
@@ -111,9 +191,11 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
         if "db-missing" not in ReplyModelRouterPlugin._warned:
             ReplyModelRouterPlugin._warned.add("db-missing")
             logger.warning(
-                "未找到 MaiBot 数据库(配置=%r, 候选=%s)，session_id 将无法解析为群号/QQ号，路由不会生效。",
+                "未找到 MaiBot 数据库(配置=%r, 候选=%s)，session_id 将无法解析为群号/QQ号，路由不会生效。"
+                "已按插件运行目录、插件自身目录、进程 cwd 与环境变量推断实例目录；"
+                "仍找不到时请在插件配置里直接填写 MaiBot 主库的绝对路径。",
                 configured,
-                list(_DB_GLOBS),
+                candidates,
             )
         return ""
 
@@ -124,7 +206,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
         if cached and cached_at > now:
             return cached
         names: set = set()
-        for path in _CATALOG_CANDIDATES:
+        for path in _catalog_candidates(getattr(self, "ctx", None)):
             try:
                 with open(path, "rb") as handle:
                     data = tomllib.load(handle)

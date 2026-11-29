@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.5
+
+- 修复换部署目录后「读不到数据库、路由不生效」：不再依赖写死的 `/MaiMBot`，改为先推断 bot 实例目录（插件 `data_dir` 向上、插件自身目录向上、进程 cwd、`MAIBOT_BOT_DIR`/`MAIBOT_INSTANCE_DIR`/`MAIBOT_DATA_DIR`/`MAIBOT_HOME`/`MAIBOT_ROOT` 五个环境变量），再在实例目录下找 `data/MaiBot.db` 与 `host|config/model_catalog.toml`，最后才回退旧绝对路径。
+- 找不到数据库时的告警改为打印完整候选列表，并提示可直接在配置里填绝对路径。
+- 模型目录探测同步支持 `MAIBOT_BOT_DIR` / `MAIBOT_INSTANCE_DIR` / `MAIBOT_ROOT` 与当前工作目录。
+
 ## 1.0.4
 
 - 修复别人安装后「读不到模型、下拉框空白」：模型目录改为多路径探测（`MAIBOT_MODEL_CATALOG` 环境变量 → `MAIBOT_HOME` → `/MaiMBot/host`、`/MaiMBot/config` → 从插件目录逐级向上查找 `host/model_catalog.toml` 与 `config/model_catalog.toml`）。

@@ -1,5 +1,11 @@
 """群聊/私聊回复模型路由配置。
 
+v1.0.5：
+  * 数据库与模型目录改为按「bot 实例目录」推断：插件运行目录、插件自身目录、
+    进程 cwd、环境变量（MAIBOT_BOT_DIR / MAIBOT_INSTANCE_DIR / MAIBOT_ROOT 等）都会参与探测，
+    不再依赖写死的 /MaiMBot 路径；
+  * 找不到数据库时给出完整候选列表，并提示可直接在配置里填写绝对路径。
+
 v1.0.4：
   * 模型目录探测改为多路径（环境变量 / MAIBOT_HOME / 绝对路径 / 从插件目录向上逐级查找），
     解决别人安装后读不到模型、下拉框为空的问题；
@@ -31,7 +37,7 @@ _SKIP_MODEL_TYPES = {"embedding", "image_embedding", "rerank", "vector", "embedd
 def _catalog_paths() -> List[Path]:
     """列出可能的模型目录位置，兼容不同部署形态与 MaiBot 版本。
 
-    顺序：环境变量 → 常见绝对路径 → 从插件目录逐级向上的 host/、config/。
+    顺序：环境变量 → 插件目录逐级向上 → 进程 cwd → 旧的 /MaiMBot 固定路径。
     """
     paths: List[Path] = []
 
@@ -50,12 +56,24 @@ def _catalog_paths() -> List[Path]:
     if home:
         add(Path(str(home)) / "host" / "model_catalog.toml")
         add(Path(str(home)) / "config" / "model_catalog.toml")
-    add("/MaiMBot/host/model_catalog.toml")
-    add("/MaiMBot/config/model_catalog.toml")
+    for name in ("MAIBOT_BOT_DIR", "MAIBOT_INSTANCE_DIR", "MAIBOT_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            add(Path(str(value)) / "host" / "model_catalog.toml")
+            add(Path(str(value)) / "config" / "model_catalog.toml")
     here = Path(__file__).resolve().parent
     for parent in [here, *list(here.parents)[:6]]:
         add(parent / "host" / "model_catalog.toml")
         add(parent / "config" / "model_catalog.toml")
+    try:
+        cwd = Path.cwd()
+        add(cwd / "host" / "model_catalog.toml")
+        add(cwd / "config" / "model_catalog.toml")
+    except Exception:
+        pass
+    # 最后才回退到旧的固定路径，避免别人的机器上误命中
+    add("/MaiMBot/host/model_catalog.toml")
+    add("/MaiMBot/config/model_catalog.toml")
     return paths
 
 
@@ -170,7 +188,7 @@ class PluginSettings(PluginConfigBase):
     __ui_label__: ClassVar[str] = "插件设置"
 
     config_version: str = Field(
-        default="1.0.4",
+        default="1.0.5",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
     )
