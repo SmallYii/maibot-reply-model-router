@@ -1,5 +1,11 @@
 """群聊/私聊回复模型路由配置。
 
+v1.0.6：
+  * 新增「选择群聊 / 选择用户」宿主目标选择器：直接选会话，id 由界面的聊天列表给出，
+    官方机器人的 openid 群也能匹配（手抄 group_openid 不再必需）；
+  * 选中的群聊/私聊统一使用对应的「指定群聊/私聊使用的模型」；原有逐行列表保留为进阶用法；
+  * 匹配优先级：目标选择器 > 逐行列表 > 群聊/私聊默认模型。
+
 v1.0.5：
   * 数据库与模型目录改为按「bot 实例目录」推断：插件运行目录、插件自身目录、
     进程 cwd、环境变量（MAIBOT_BOT_DIR / MAIBOT_INSTANCE_DIR / MAIBOT_ROOT 等）都会参与探测，
@@ -22,6 +28,7 @@ v1.0.3：
 
 from __future__ import annotations
 
+import logging
 import os
 import tomllib
 from pathlib import Path
@@ -29,6 +36,8 @@ from typing import Any, ClassVar, Dict, List, Literal, Mapping, Tuple
 
 from maibot_sdk import Field, PluginConfigBase
 from pydantic import model_validator
+
+logger = logging.getLogger(__name__)
 
 _LOCAL_CONFIG = Path(__file__).resolve().parent / "config.toml"
 _SKIP_MODEL_TYPES = {"embedding", "image_embedding", "rerank", "vector", "embedding_image"}
@@ -174,6 +183,14 @@ else:  # pragma: no cover - 仅在模型目录缺失时触发
     _PRIVATE_LIST_HINT = "列表为空 = 不按 QQ 号覆盖。未读取到模型目录，模型请手动填写完整模型名。"
 
 
+_MODEL_FIELD_NAMES = (
+    "default_group_model",
+    "default_private_model",
+    "group_model",
+    "private_model",
+)
+
+
 def resolve_model_name(value: Any) -> str:
     """把下拉值还原成真正要用的模型名；「跟随全局」返回空串。"""
     text = str(value or "").strip()
@@ -188,7 +205,7 @@ class PluginSettings(PluginConfigBase):
     __ui_label__: ClassVar[str] = "插件设置"
 
     config_version: str = Field(
-        default="1.0.5",
+        default="1.0.6",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
     )
@@ -270,6 +287,51 @@ class PrivateModelRule(PluginConfigBase):
     )
 
 
+class ChatTarget(PluginConfigBase):
+    """宿主「选择群聊 / 选择用户」控件保存的目标；id 可能是数字号，也可能是 openid。"""
+
+    platform: str = Field(
+        default="",
+        description="平台标识，由宿主控件写入。",
+        json_schema_extra={"hidden": True},
+    )
+    type: str = Field(
+        default="group",
+        description="目标类型：group 或 user。",
+        json_schema_extra={"hidden": True},
+    )
+    id: str = Field(
+        default="",
+        description="群号 / openid / QQ 号，由宿主控件写入。",
+        json_schema_extra={"hidden": True},
+    )
+    name: str = Field(
+        default="",
+        description="目标显示名，仅用于界面展示。",
+        json_schema_extra={"hidden": True},
+    )
+
+
+class GroupTarget(ChatTarget):
+    """群聊目标；type 默认 group，供宿主选择器识别。"""
+
+    type: str = Field(
+        default="group",
+        description="目标类型：group。",
+        json_schema_extra={"hidden": True},
+    )
+
+
+class UserTarget(ChatTarget):
+    """用户目标；type 默认 user，供宿主选择器识别。"""
+
+    type: str = Field(
+        default="user",
+        description="目标类型：user。",
+        json_schema_extra={"hidden": True},
+    )
+
+
 def _rules_to_mapping(section: str, value: Any) -> Any:
     """把旧版 {key: model} 表转换成逐行列表；已经是列表的原样返回。"""
     if isinstance(value, list):
@@ -308,12 +370,52 @@ class RoutingSettings(PluginConfigBase):
         },
     )
 
+    group_targets: List[GroupTarget] = Field(
+        default_factory=list,
+        description="从聊天列表中选择要单独指定模型的群聊，可多选。",
+        json_schema_extra={
+            "label": "选择群聊",
+            "hint": "点开列表搜索并选择群聊（官方机器人的群也能选到，id 可能是 openid）；选好后再填下面的「指定群聊使用的模型」。",
+            "x-widget": "target",
+        },
+    )
+
+    group_model: DefaultModelName = Field(
+        default=_DEFAULT_MODEL,
+        description="上面选中的群聊统一使用的模型；跟随全局表示不覆盖。",
+        json_schema_extra={
+            "label": "指定群聊使用的模型",
+            "hint": _FOLLOW_GLOBAL_HINT,
+            "i18n": _FOLLOW_GLOBAL_I18N,
+        },
+    )
+
     group_models: List[GroupModelRule] = Field(
         default_factory=list,
         description="按群号覆盖模型，每行选择模型再填群号。",
         json_schema_extra={
             "label": "按群号指定模型",
             "hint": _GROUP_LIST_HINT,
+        },
+    )
+
+    private_targets: List[UserTarget] = Field(
+        default_factory=list,
+        description="从用户列表中选择要单独指定模型的私聊，可多选。",
+        json_schema_extra={
+            "label": "选择用户",
+            "hint": "点开列表搜索并选择用户（可选未建立私聊的用户）；选好后再填下面的「指定私聊使用的模型」。",
+            "x-widget": "target",
+        },
+    )
+
+    private_model: DefaultModelName = Field(
+        default=_DEFAULT_MODEL,
+        description="上面选中的私聊统一使用的模型；跟随全局表示不覆盖。",
+        json_schema_extra={
+            "label": "指定私聊使用的模型",
+            "hint": _FOLLOW_GLOBAL_HINT,
+            "i18n": _FOLLOW_GLOBAL_I18N,
         },
     )
 
@@ -342,17 +444,54 @@ class RoutingSettings(PluginConfigBase):
         for section in ("group_models", "private_models"):
             if section in upgraded:
                 upgraded[section] = _rules_to_mapping(section, upgraded[section])
-        for name in ("default_group_model", "default_private_model"):
+        for name in _MODEL_FIELD_NAMES:
             if name in upgraded:
                 current = upgraded[name]
-                if not str(current or "").strip():
+                text = str(current or "").strip()
+                if not text or (_MODEL_CHOICES and text not in _MODEL_CHOICES):
+                    if text and text != _DEFAULT_MODEL:
+                        logger.warning(
+                            "配置 %s=%r 不在模型目录中（可能已被删除），已回退为%s。",
+                            name,
+                            text,
+                            _DEFAULT_MODEL,
+                        )
                     upgraded[name] = _DEFAULT_MODEL
+        for section, key_name in (("group_models", "group_id"), ("private_models", "qq_id")):
+            rows = upgraded.get(section)
+            if not isinstance(rows, list) or not _MODEL_CHOICES:
+                continue
+            kept: List[Any] = []
+            for row in rows:
+                model_value = row.get("model") if isinstance(row, Mapping) else getattr(row, "model", "")
+                if str(model_value or "").strip() in _MODEL_CHOICES:
+                    kept.append(row)
+                else:
+                    logger.warning("丢弃 %s 中模型不存在的规则：model=%r（模型目录中无此模型）", section, model_value)
+            upgraded[section] = kept
         return upgraded
 
 
 class RouterSettings(PluginConfigBase):
     plugin: PluginSettings = Field(default_factory=PluginSettings)
     routing: RoutingSettings = Field(default_factory=RoutingSettings)
+
+
+def targets_to_map(targets: Any, model: Any) -> Dict[str, str]:
+    """把「选择群聊 / 选择用户」控件保存的目标列表映射成 {id: 模型}。"""
+    mapping: Dict[str, str] = {}
+    text_model = str(model or "").strip()
+    if not text_model or not isinstance(targets, list):
+        return mapping
+    for row in targets:
+        if isinstance(row, Mapping):
+            item_id = row.get("id")
+        else:
+            item_id = getattr(row, "id", "")
+        text_id = str(item_id or "").strip()
+        if text_id:
+            mapping[text_id] = text_model
+    return mapping
 
 
 def rules_to_map(rules: Any, key_field: str) -> Dict[str, str]:

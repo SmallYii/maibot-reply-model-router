@@ -32,7 +32,7 @@ from pathlib import Path
 
 from maibot_sdk import HookHandler, MaiBotPlugin
 
-from .config import RouterSettings, resolve_model_name, rules_to_map
+from .config import RouterSettings, resolve_model_name, rules_to_map, targets_to_map
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.0.5)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.0.6)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)
@@ -284,14 +284,20 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
         kind, key = self._lookup_session(session_id)
         chosen = ""
         if kind == "group":
+            picked = targets_to_map(cfg.routing.group_targets, cfg.routing.group_model)
             overrides = rules_to_map(cfg.routing.group_models, "group_id")
             chosen = str(
-                overrides.get(key, "") or resolve_model_name(cfg.routing.default_group_model)
+                picked.get(key, "")
+                or overrides.get(key, "")
+                or resolve_model_name(cfg.routing.default_group_model)
             ).strip()
         elif kind == "private":
+            picked = targets_to_map(cfg.routing.private_targets, cfg.routing.private_model)
             overrides = rules_to_map(cfg.routing.private_models, "qq_id")
             chosen = str(
-                overrides.get(key, "") or resolve_model_name(cfg.routing.default_private_model)
+                picked.get(key, "")
+                or overrides.get(key, "")
+                or resolve_model_name(cfg.routing.default_private_model)
             ).strip()
 
         if not chosen or chosen == str(current or "").strip():

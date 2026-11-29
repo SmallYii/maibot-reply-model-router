@@ -3,8 +3,18 @@
 MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另外可为只接受单条 system 的上游合并多条 `SystemMessageItem`。不改 MaiBot 核心代码。
 
 - 插件 ID：`local.reply-model-router`
-- 当前版本：**1.0.5**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）
+- 当前版本：**1.0.6**（更新记录见 [CHANGELOG.md](CHANGELOG.md)）
 - 依赖：MaiBot SDK 2.20+，宿主 1.4.x
+
+## 怎么用
+
+设置页里两套写法，任选其一：
+
+1. **选择群聊 / 选择用户**（推荐）：点开列表搜索并选中会话，再在下面选「指定群聊使用的模型」。
+   选中的 id 由宿主聊天列表给出，所以官方机器人适配器的 32 位 `group_openid` 群、数字群号都能匹配，不用手抄。
+2. **按群号 / 按 QQ 号指定模型**（进阶）：逐行添加「模型 + 群号/QQ 号」，适合批量贴号。
+
+优先级：目标选择器 > 逐行列表 > 群聊/私聊默认模型；都没有则跟随 MaiBot 全局 replyer 模型。
 
 ## 路径自动识别
 
@@ -20,7 +30,7 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 ```toml
 [plugin]
-config_version = "1.0.5"
+config_version = "1.0.6"
 enabled = true
 database_path = ""            # 留空自动探测
 validate_model = true
@@ -30,8 +40,16 @@ merge_system_models = []      # 下拉多选；留空 = 不合并
 default_group_model = "__follow_global__"    # 跟随全局 replyer 模型
 default_private_model = "__follow_global__"  # 跟随全局 replyer 模型
 log_selection = true
-group_models = []             # 逐行添加：{ model = "模型名", group_id = "群号" }
-private_models = []           # 逐行添加：{ model = "模型名", qq_id = "QQ 号" }
+
+# 选择器写法：选中的会话统一使用下面的模型
+group_targets = []            # [{ platform = "qq", type = "group", id = "群号或 openid", name = "群名" }]
+group_model = "__follow_global__"
+private_targets = []          # [{ platform = "qq", type = "user", id = "QQ号", name = "昵称" }]
+private_model = "__follow_global__"
+
+# 进阶写法：逐行添加
+group_models = []             # { model = "模型名", group_id = "群号" }
+private_models = []           # { model = "模型名", qq_id = "QQ 号" }
 ```
 
 > `__follow_global__` 是「跟随全局模型」的占位值，手写 `""` 或省略该键也会被当成它。
@@ -48,7 +66,7 @@ model = "gemini-3.8-flash"
 qq_id = "QQ号"
 ```
 
-优先级：`group_models[群号]` > `default_group_model`；私聊同理。留空表示不覆盖全局。
+优先级：`group_targets` 命中 > `group_models[群号]` > `default_group_model`；私聊同理。留空表示不覆盖全局。
 
 ## Hook
 
