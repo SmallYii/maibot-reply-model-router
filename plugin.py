@@ -59,7 +59,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.0.3)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.0.4)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)

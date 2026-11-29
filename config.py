@@ -1,5 +1,11 @@
 """群聊/私聊回复模型路由配置。
 
+v1.0.4：
+  * 模型目录探测改为多路径（环境变量 / MAIBOT_HOME / 绝对路径 / 从插件目录向上逐级查找），
+    解决别人安装后读不到模型、下拉框为空的问题；
+  * 读不到目录时不再显示内部哨兵值，模型改为手动填写；
+  * 新增只读「模型目录」诊断项，显示实际读取的文件路径。
+
 v1.0.3：
   * 模型字段改为从 host 模型目录（model_catalog.toml）读取的下拉选项，
     不再要求手写模型标识符；
@@ -10,6 +16,7 @@ v1.0.3：
 
 from __future__ import annotations
 
+import os
 import tomllib
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Literal, Mapping, Tuple
@@ -17,17 +24,44 @@ from typing import Any, ClassVar, Dict, List, Literal, Mapping, Tuple
 from maibot_sdk import Field, PluginConfigBase
 from pydantic import model_validator
 
-_CATALOG_CANDIDATES = (
-    "/MaiMBot/host/model_catalog.toml",
-    "/MaiMBot/config/model_catalog.toml",
-)
 _LOCAL_CONFIG = Path(__file__).resolve().parent / "config.toml"
+_SKIP_MODEL_TYPES = {"embedding", "image_embedding", "rerank", "vector", "embedding_image"}
 
 
-def _catalog_models() -> List[str]:
-    """读取 host 模型目录里可用于回复的模型名（排除向量/重排模型，保持文件顺序）。"""
-    skip_types = {"embedding", "image_embedding", "rerank", "vector", "embedding_image"}
-    for path in _CATALOG_CANDIDATES:
+def _catalog_paths() -> List[Path]:
+    """列出可能的模型目录位置，兼容不同部署形态与 MaiBot 版本。
+
+    顺序：环境变量 → 常见绝对路径 → 从插件目录逐级向上的 host/、config/。
+    """
+    paths: List[Path] = []
+
+    def add(value: Any) -> None:
+        if not value:
+            return
+        try:
+            candidate = Path(str(value)).expanduser()
+        except Exception:
+            return
+        if candidate not in paths:
+            paths.append(candidate)
+
+    add(os.environ.get("MAIBOT_MODEL_CATALOG"))
+    home = os.environ.get("MAIBOT_HOME")
+    if home:
+        add(Path(str(home)) / "host" / "model_catalog.toml")
+        add(Path(str(home)) / "config" / "model_catalog.toml")
+    add("/MaiMBot/host/model_catalog.toml")
+    add("/MaiMBot/config/model_catalog.toml")
+    here = Path(__file__).resolve().parent
+    for parent in [here, *list(here.parents)[:6]]:
+        add(parent / "host" / "model_catalog.toml")
+        add(parent / "config" / "model_catalog.toml")
+    return paths
+
+
+def _load_catalog() -> Tuple[List[str], str]:
+    """返回（可用于回复的模型名列表, 命中的模型目录路径）。"""
+    for path in _catalog_paths():
         try:
             with open(path, "rb") as handle:
                 data = tomllib.load(handle)
@@ -38,14 +72,19 @@ def _catalog_models() -> List[str]:
             if not isinstance(item, Mapping):
                 continue
             model_type = str(item.get("model_type") or "").strip().lower()
-            if model_type in skip_types:
+            if model_type in _SKIP_MODEL_TYPES:
                 continue
             name = str(item.get("name") or "").strip()
             if name and name not in names:
                 names.append(name)
         if names:
-            return names
-    return []
+            return names, str(path)
+    return [], ""
+
+
+def _catalog_models() -> List[str]:
+    """兼容旧调用：只要模型名。"""
+    return _load_catalog()[0]
 
 
 def _legacy_models() -> List[str]:
@@ -87,7 +126,9 @@ def _legacy_models() -> List[str]:
 # 所以“跟随全局”用一个哨兵值表示，保存前再折回空串。
 FOLLOW_GLOBAL = "__follow_global__"
 
-_MODEL_CHOICES: Tuple[str, ...] = tuple(_catalog_models())
+_MODEL_CHOICES: Tuple[str, ...]
+_MODEL_CHOICES, _CATALOG_SOURCE = _load_catalog()
+_MODEL_CHOICES = tuple(_MODEL_CHOICES)
 for _extra in _legacy_models():
     if _extra and _extra != FOLLOW_GLOBAL and _extra not in _MODEL_CHOICES:
         _MODEL_CHOICES = _MODEL_CHOICES + (_extra,)
@@ -97,13 +138,22 @@ if _MODEL_CHOICES:
     ModelName = Literal[_MODEL_CHOICES]  # type: ignore[valid-type]
     DefaultModelName = Literal[(FOLLOW_GLOBAL,) + _MODEL_CHOICES]  # type: ignore[valid-type]
     _FIRST_MODEL = _MODEL_CHOICES[0]
+    _DEFAULT_MODEL = FOLLOW_GLOBAL
+    _MODEL_PLACEHOLDER = "选择模型"
+    _FOLLOW_GLOBAL_HINT = "选「跟随全局模型」即不覆盖 MaiBot 全局 replyer 模型。"
+    _FOLLOW_GLOBAL_I18N: Dict[str, Dict[str, str]] = {"zh_CN": {f"choice:{FOLLOW_GLOBAL}": "（跟随全局模型）"}}
+    _GROUP_LIST_HINT = "列表为空 = 不按群号覆盖。模型选项来自全局模型目录，不受 replyer 任务模型列表限制，选中即生效。"
+    _PRIVATE_LIST_HINT = "列表为空 = 不按 QQ 号覆盖。私聊会话从这里匹配，模型选项同样来自全局模型目录。"
 else:  # pragma: no cover - 仅在模型目录缺失时触发
     ModelName = str  # type: ignore[misc,assignment]
     DefaultModelName = str  # type: ignore[misc,assignment]
     _FIRST_MODEL = ""
-
-_FOLLOW_GLOBAL_HINT = "选「跟随全局模型」即不覆盖 MaiBot 全局 replyer 模型。"
-_FOLLOW_GLOBAL_I18N = {"zh_CN": {f"choice:{FOLLOW_GLOBAL}": "（跟随全局模型）"}}
+    _DEFAULT_MODEL = ""
+    _MODEL_PLACEHOLDER = "手动填写模型名"
+    _FOLLOW_GLOBAL_HINT = "未读取到 MaiBot 模型目录，可直接填写模型名；留空表示不覆盖，跟随全局 replyer 模型。"
+    _FOLLOW_GLOBAL_I18N = {}
+    _GROUP_LIST_HINT = "列表为空 = 不按群号覆盖。未读取到模型目录，模型请手动填写完整模型名。"
+    _PRIVATE_LIST_HINT = "列表为空 = 不按 QQ 号覆盖。未读取到模型目录，模型请手动填写完整模型名。"
 
 
 def resolve_model_name(value: Any) -> str:
@@ -120,9 +170,19 @@ class PluginSettings(PluginConfigBase):
     __ui_label__: ClassVar[str] = "插件设置"
 
     config_version: str = Field(
-        default="1.0.3",
+        default="1.0.4",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
+    )
+
+    model_catalog: str = Field(
+        default=_CATALOG_SOURCE or "（未找到 model_catalog.toml）",
+        description="插件读取模型下拉选项所用文件的路径，仅供排查。",
+        json_schema_extra={
+            "label": "模型目录",
+            "hint": "模型下拉选项的来源文件。显示「未找到」时说明本机路径与预期不同，此时模型只能手动填写。",
+            "disabled": True,
+        },
     )
 
     enabled: bool = Field(
@@ -168,7 +228,7 @@ class GroupModelRule(PluginConfigBase):
     model: ModelName = Field(
         default=_FIRST_MODEL,
         description="该群使用的 replyer 模型。",
-        json_schema_extra={"label": "模型", "placeholder": "选择模型"},
+        json_schema_extra={"label": "模型", "placeholder": _MODEL_PLACEHOLDER},
     )
     group_id: str = Field(
         default="",
@@ -183,7 +243,7 @@ class PrivateModelRule(PluginConfigBase):
     model: ModelName = Field(
         default=_FIRST_MODEL,
         description="该私聊使用的 replyer 模型。",
-        json_schema_extra={"label": "模型", "placeholder": "选择模型"},
+        json_schema_extra={"label": "模型", "placeholder": _MODEL_PLACEHOLDER},
     )
     qq_id: str = Field(
         default="",
@@ -211,7 +271,7 @@ class RoutingSettings(PluginConfigBase):
     __ui_label__: ClassVar[str] = "回复模型路由"
 
     default_group_model: DefaultModelName = Field(
-        default=FOLLOW_GLOBAL,
+        default=_DEFAULT_MODEL,
         description="群聊未匹配到具体群号时使用的模型；跟随全局表示不覆盖。",
         json_schema_extra={
             "label": "群聊默认模型",
@@ -221,7 +281,7 @@ class RoutingSettings(PluginConfigBase):
     )
 
     default_private_model: DefaultModelName = Field(
-        default=FOLLOW_GLOBAL,
+        default=_DEFAULT_MODEL,
         description="私聊未匹配到具体 QQ 号时使用的模型；跟随全局表示不覆盖。",
         json_schema_extra={
             "label": "私聊默认模型",
@@ -235,7 +295,7 @@ class RoutingSettings(PluginConfigBase):
         description="按群号覆盖模型，每行选择模型再填群号。",
         json_schema_extra={
             "label": "按群号指定模型",
-            "hint": "列表为空 = 不按群号覆盖。模型选项来自全局模型目录，不受 replyer 任务模型列表限制，选中即生效。",
+            "hint": _GROUP_LIST_HINT,
         },
     )
 
@@ -244,7 +304,7 @@ class RoutingSettings(PluginConfigBase):
         description="按 QQ 号覆盖模型，每行选择模型再填 QQ 号。",
         json_schema_extra={
             "label": "按 QQ 号指定模型",
-            "hint": "列表为空 = 不按 QQ 号覆盖。私聊会话从这里匹配，模型选项同样来自全局模型目录。",
+            "hint": _PRIVATE_LIST_HINT,
         },
     )
 
@@ -268,7 +328,7 @@ class RoutingSettings(PluginConfigBase):
             if name in upgraded:
                 current = upgraded[name]
                 if not str(current or "").strip():
-                    upgraded[name] = FOLLOW_GLOBAL
+                    upgraded[name] = _DEFAULT_MODEL
         return upgraded
 
 

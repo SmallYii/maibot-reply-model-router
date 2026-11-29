@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.4
+
+- 修复别人安装后「读不到模型、下拉框空白」：模型目录改为多路径探测（`MAIBOT_MODEL_CATALOG` 环境变量 → `MAIBOT_HOME` → `/MaiMBot/host`、`/MaiMBot/config` → 从插件目录逐级向上查找 `host/model_catalog.toml` 与 `config/model_catalog.toml`）。
+- 读不到模型目录时不再泄漏内部哨兵值：默认模型显示为空，模型字段降级为手动填写（占位提示「手动填写模型名」）。
+- 新增只读诊断项「模型目录」，直接显示实际读取的文件路径，便于排查路径不一致。
+
 ## 1.0.3
 
 - 模型字段改为从宿主 `model_catalog.toml` 生成的下拉选项，自动过滤 embedding / rerank 等非对话模型。

@@ -11,3 +11,6 @@ Thumbs.db
 *.log
 *.bak
 *.zip
+
+# local runtime config (contains personal models / group ids), never commit
+config.toml
