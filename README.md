@@ -94,4 +94,4 @@ qq_id = "QQ号"
 
 1. 从 [Releases](https://github.com/SmallYii/maibot-reply-model-router/releases) 下载最新 zip；
 2. MaiBot WebUI →「插件」→ 上传插件（或解压到 `plugins/maibot-reply-model-router/`）；
-3. 重启后日志出现 `群聊/私聊回复模型路由已加载 (v1.0.5)` 即成功，插件设置页可直接下拉选模型。
+3. 重启后日志出现 `群聊/私聊回复模型路由已加载 (v1.0.6)` 即成功，插件设置页可直接下拉选模型。
