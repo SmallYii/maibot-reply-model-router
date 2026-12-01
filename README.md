@@ -20,17 +20,33 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 找不到数据库时日志会打印完整候选列表，也可以在配置里把 `database_path` 直接填成绝对路径；
 找不到模型目录时，模型字段会降级为手动填写，设置页顶部的「模型目录」一栏显示实际读取的路径。
 
+## 熔断与兜底
+
+被插件显式指定的模型，在 MaiBot 主程序里**没有跨模型 failover**：上游挂掉时它只会在自己身上重试到耗尽，然后整条回复失败。插件因此加了被动熔断：
+
+- 从 `<bot>/logs/app_*.log.jsonl` 里读 `llm_models` 的失败事件（`模型 'X' 遇到可重试的HTTP错误…`、`模型 'X' 在遇到 502 错误并用尽重试次数`），只读文件，不额外调用模型、不消耗 token。
+- 某个模型在「统计窗口」内失败次数达到「熔断阈值」就进入熔断；熔断期间命中该模型的会话自动改用「兜底模型」（选「跟随全局模型」则回落到 MaiBot 全局 replyer 列表，由宿主自己跨模型顺延）。
+- 熔断时长到期后自动放行，重新尝试原模型；失败会再次熔断。所有判定只影响命中该模型的会话。
+
+默认值：阈值 2 次 / 窗口 300 秒 / 熔断 300 秒。上游大面积抖动时可以先把阈值调成 1。
+
 ## 配置
 
 平时用 WebUI 的表单就够了；手改 `config.toml` 时是：
 
 ```toml
 [plugin]
-config_version = "1.0.6"
+config_version = "1.1.0"
 enabled = true
 database_path = ""            # 留空自动探测
 validate_model = true
 merge_system_models = []      # 下拉多选；留空 = 不合并
+
+# 熔断与兜底
+fallback_model = "__follow_global__"   # 熔断期间改用的模型；跟随全局 = 回落到全局 replyer 列表
+failure_threshold = 2                  # 窗口内失败多少次就熔断
+failure_window_seconds = 300           # 统计窗口（秒）
+cooldown_seconds = 300                 # 熔断时长（秒）
 
 [routing]
 default_group_model = "__follow_global__"    # 跟随全局 replyer 模型

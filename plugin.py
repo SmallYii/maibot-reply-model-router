@@ -15,11 +15,17 @@ v1.0.3：
   * 配置里的模型字段改为 host 模型目录驱动的下拉，按群号/QQ 号路由改为逐行列表；
   * 兼容旧版 `[routing.group_models]` 表格式配置。
 
+v1.1.0：
+  * 新增模型熔断与兜底：被动读取 MaiBot 日志里的模型失败事件，目标模型在窗口期内
+    连续失败就熔断一段时间，期间改用「兜底模型」（或回落到全局 replyer 列表）；
+  * 解决把某个群钉死在不稳定上游时「一直重试、最终没有回复」的问题。
+
 Hook: maisaka.replyer.before_request
 """
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import glob
 import logging
@@ -33,6 +39,7 @@ from pathlib import Path
 from maibot_sdk import HookHandler, MaiBotPlugin
 
 from .config import RouterSettings, resolve_model_name, rules_to_map, targets_to_map
+from .health import LogWatcher, ModelHealth
 
 logger = logging.getLogger(__name__)
 
@@ -139,20 +146,62 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.0.6)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.1.0)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)
         ReplyModelRouterPlugin._warned = set()
+        self._start_health_monitor()
 
     async def on_unload(self) -> None:
+        self._stop_health_monitor()
         logger.info("群聊/私聊回复模型路由已卸载")
 
     async def on_config_update(self, scope: str, config_data: Dict[str, object], version: str) -> None:
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)
+        self._refresh_health_settings()
         logger.info("群聊/私聊回复模型路由配置已更新 scope=%s version=%s", scope, version)
+
+    # ---------- 熔断/兜底 ----------
+
+    def _start_health_monitor(self) -> None:
+        """启动被动健康监控，从日志里识别模型失败。"""
+        self._stop_health_monitor()
+        self._health = ModelHealth()
+        self._refresh_health_settings()
+        self._watcher = LogWatcher(self._health, poll_seconds=10.0)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.debug("当前没有事件循环，跳过健康监控启动。")
+            return
+        self._health_task = loop.create_task(self._watcher.run(self._health_log_dirs))
+
+    def _stop_health_monitor(self) -> None:
+        task = getattr(self, "_health_task", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._health_task = None
+
+    def _refresh_health_settings(self) -> None:
+        health: Optional[ModelHealth] = getattr(self, "_health", None)
+        if health is None:
+            return
+        cfg = cast(RouterSettings, self.config)
+        health.configure(
+            cfg.plugin.failure_threshold,
+            cfg.plugin.failure_window_seconds,
+            cfg.plugin.cooldown_seconds,
+        )
+
+    def _health_log_dirs(self) -> List[str]:
+        dirs: List[str] = []
+        for root in _candidate_roots(getattr(self, "ctx", None)):
+            dirs.append(str(Path(root) / "logs"))
+        dirs.extend(["/MaiMBot/logs"])
+        return _dedupe(dirs)
 
     # ---------- 路径解析 ----------
 
@@ -299,6 +348,19 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
                 or overrides.get(key, "")
                 or resolve_model_name(cfg.routing.default_private_model)
             ).strip()
+
+        if not chosen:
+            return None
+
+        health: Optional[ModelHealth] = getattr(self, "_health", None)
+        if health is not None and health.is_open(chosen):
+            fallback = resolve_model_name(cfg.plugin.fallback_model)
+            logger.warning(
+                "路由目标模型 %r 处于熔断中（上游连续失败），改用兜底模型 %r。",
+                chosen,
+                fallback or "（跟随全局 replyer 模型列表）",
+            )
+            chosen = fallback
 
         if not chosen or chosen == str(current or "").strip():
             return None

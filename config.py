@@ -1,5 +1,10 @@
 """群聊/私聊回复模型路由配置。
 
+v1.1.0：
+  * 新增熔断相关配置：`fallback_model`（兜底模型）、`failure_threshold`（熔断阈值）、
+    `failure_window_seconds`（统计窗口）、`cooldown_seconds`（熔断时长）；
+  * 目标模型上游连续失败时自动改用兜底模型，避免「钉死在坏上游上一直重试」。
+
 v1.0.6：
   * 新增「选择群聊 / 选择用户」宿主目标选择器：直接选会话，id 由界面的聊天列表给出，
     官方机器人的 openid 群也能匹配（手抄 group_openid 不再必需）；
@@ -205,7 +210,7 @@ class PluginSettings(PluginConfigBase):
     __ui_label__: ClassVar[str] = "插件设置"
 
     config_version: str = Field(
-        default="1.0.6",
+        default="1.1.0",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
     )
@@ -245,6 +250,37 @@ class PluginSettings(PluginConfigBase):
             "label": "校验模型名",
             "hint": "下拉里的模型都来自 host 模型目录；开启后模型被删除时会跳过改写并打 warning。",
         },
+    )
+
+    fallback_model: DefaultModelName = Field(
+        default=_DEFAULT_MODEL,
+        description="路由目标模型被熔断时改用的模型；跟随全局表示回落到 MaiBot 全局 replyer 模型列表。",
+        json_schema_extra={
+            "label": "兜底模型",
+            "hint": "目标模型在窗口期内连续失败后会被熔断，熔断期间改用这里选的模型；选「跟随全局模型」即回落到全局列表。",
+            "i18n": _FOLLOW_GLOBAL_I18N,
+        },
+    )
+
+    failure_threshold: int = Field(
+        default=2,
+        description="窗口期内累计多少次失败就熔断该模型。",
+        json_schema_extra={
+            "label": "熔断阈值（失败次数）",
+            "hint": "统计窗口内失败达到这个次数就熔断。上游大面积 502 时调成 1 反应更快。",
+        },
+    )
+
+    failure_window_seconds: int = Field(
+        default=300,
+        description="统计失败次数的窗口长度（秒）。",
+        json_schema_extra={"label": "统计窗口（秒）"},
+    )
+
+    cooldown_seconds: int = Field(
+        default=300,
+        description="熔断时长（秒）；到期后自动重试原模型。",
+        json_schema_extra={"label": "熔断时长（秒）"},
     )
 
     merge_system_models: List[ModelName] = Field(

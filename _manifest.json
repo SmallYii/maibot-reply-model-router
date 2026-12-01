@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "local.reply-model-router",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "name": "群聊/私聊回复模型路由",
   "description": "按群聊、私聊或指定会话为 replyer 选择不同模型，并可为严格模型合并多条 system 消息；不修改 MaiBot 核心代码。",
   "author": {
