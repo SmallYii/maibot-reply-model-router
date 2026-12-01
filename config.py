@@ -1,9 +1,15 @@
 """群聊/私聊回复模型路由配置。
 
+v1.2.0：
+  * 配置页拆成四个分区，按「插件设置 → 群聊路由 → 私聊路由 → 兜底与熔断」排列，
+    避免所有选项挤在一页；
+  * 熔断参数从 `[plugin]` 挪到 `[fallback]`，`[routing]` 段自动迁移到
+    `[group]` / `[private]`，旧配置无需手工改动。
+
 v1.1.0：
   * 新增熔断相关配置：`fallback_model`（兜底模型）、`failure_threshold`（熔断阈值）、
     `failure_window_seconds`（统计窗口）、`cooldown_seconds`（熔断时长）；
-  * 目标模型上游连续失败时自动改用兜底模型，避免「钉死在坏上游上一直重试」。
+  * 目标模型连续失败时自动改用兜底模型，避免一直重试同一个模型。
 
 v1.0.6：
   * 新增「选择群聊 / 选择用户」宿主目标选择器：直接选会话，id 由界面的聊天列表给出，
@@ -188,11 +194,35 @@ else:  # pragma: no cover - 仅在模型目录缺失时触发
     _PRIVATE_LIST_HINT = "列表为空 = 不按 QQ 号覆盖。未读取到模型目录，模型请手动填写完整模型名。"
 
 
-_MODEL_FIELD_NAMES = (
+_MERGE_DEFAULT_MODELS: Tuple[str, ...] = ("麦麦特调回复", "麦麦特调回复（今日版）")
+
+
+def _default_merge_models() -> List[str]:
+    """默认对「麦麦特调回复」系列合并 system 消息；模型目录里没有的名字自动跳过。"""
+    if _MODEL_CHOICES:
+        return [name for name in _MERGE_DEFAULT_MODELS if name in _MODEL_CHOICES]
+    return list(_MERGE_DEFAULT_MODELS)
+
+
+_GROUP_SECTION_KEYS = (
     "default_group_model",
-    "default_private_model",
+    "group_targets",
     "group_model",
+    "group_models",
+)
+
+_PRIVATE_SECTION_KEYS = (
+    "default_private_model",
+    "private_targets",
     "private_model",
+    "private_models",
+)
+
+_FALLBACK_SECTION_KEYS = (
+    "fallback_model",
+    "failure_threshold",
+    "failure_window_seconds",
+    "cooldown_seconds",
 )
 
 
@@ -205,12 +235,13 @@ def resolve_model_name(value: Any) -> str:
 
 
 class PluginSettings(PluginConfigBase):
-    """插件总开关。"""
+    """插件总开关与运行参数。"""
 
     __ui_label__: ClassVar[str] = "插件设置"
+    __ui_order__: ClassVar[int] = 1
 
     config_version: str = Field(
-        default="1.1.0",
+        default="1.2.0",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
     )
@@ -225,21 +256,32 @@ class PluginSettings(PluginConfigBase):
         },
     )
 
+    database_path: str = Field(
+        default="",
+        description="MaiBot 主数据库路径；留空自动探测实例目录下的 data/MaiBot.db。",
+        json_schema_extra={
+            "label": "MaiBot 数据库路径",
+            "hint": "留空即可。多实例时建议填当前实例的绝对路径，例如 /MaiMBot/bots/<bot_id>/data/MaiBot.db。",
+        },
+    )
+
+    merge_system_models: List[ModelName] = Field(
+        default_factory=_default_merge_models,
+        description="对这些模型把多条 SystemMessageItem 合并成一条，兼容只接受单条 system 的上游。",
+        json_schema_extra={
+            "label": "合并 system 消息的模型",
+            "hint": "「麦麦特调回复」与「麦麦特调回复（今日版）」默认已选：这两个上游只接受单条 system，"
+            "插件会把多条 system 合并后再发送，不选它们可能报「只能包含一条 system 消息」。"
+            "其他模型保持原样；不需要合并时清空即可。",
+        },
+    )
+
     enabled: bool = Field(
         default=True,
         description="关闭后完全使用 MaiBot 全局模型，不做任何改写。",
         json_schema_extra={
             "label": "启用路由",
             "hint": "总开关。关闭后本插件不会修改 replyer 的模型选择。",
-        },
-    )
-
-    database_path: str = Field(
-        default="",
-        description="MaiBot 主数据库路径；留空自动探测 /MaiMBot/bots/*/data/MaiBot.db 与 /MaiMBot/data/MaiBot.db。",
-        json_schema_extra={
-            "label": "MaiBot 数据库路径",
-            "hint": "留空即可。多实例时建议填当前实例的绝对路径，例如 /MaiMBot/bots/<bot_id>/data/MaiBot.db。",
         },
     )
 
@@ -252,44 +294,10 @@ class PluginSettings(PluginConfigBase):
         },
     )
 
-    fallback_model: DefaultModelName = Field(
-        default=_DEFAULT_MODEL,
-        description="路由目标模型被熔断时改用的模型；跟随全局表示回落到 MaiBot 全局 replyer 模型列表。",
-        json_schema_extra={
-            "label": "兜底模型",
-            "hint": "目标模型在窗口期内连续失败后会被熔断，熔断期间改用这里选的模型；选「跟随全局模型」即回落到全局列表。",
-            "i18n": _FOLLOW_GLOBAL_I18N,
-        },
-    )
-
-    failure_threshold: int = Field(
-        default=2,
-        description="窗口期内累计多少次失败就熔断该模型。",
-        json_schema_extra={
-            "label": "熔断阈值（失败次数）",
-            "hint": "统计窗口内失败达到这个次数就熔断。上游大面积 502 时调成 1 反应更快。",
-        },
-    )
-
-    failure_window_seconds: int = Field(
-        default=300,
-        description="统计失败次数的窗口长度（秒）。",
-        json_schema_extra={"label": "统计窗口（秒）"},
-    )
-
-    cooldown_seconds: int = Field(
-        default=300,
-        description="熔断时长（秒）；到期后自动重试原模型。",
-        json_schema_extra={"label": "熔断时长（秒）"},
-    )
-
-    merge_system_models: List[ModelName] = Field(
-        default_factory=list,
-        description="对这些模型把多条 SystemMessageItem 合并成一条，兼容只接受单条 system 的上游。",
-        json_schema_extra={
-            "label": "合并 system 消息的模型",
-            "hint": "留空 = 不合并。只有选中的模型会合并多条 system，其他模型保持原样。",
-        },
+    log_selection: bool = Field(
+        default=True,
+        description="每次选择模型时写入一行日志，便于排查。",
+        json_schema_extra={"label": "记录模型选择日志"},
     )
 
 
@@ -368,6 +376,31 @@ class UserTarget(ChatTarget):
     )
 
 
+def _normalize_model_value(name: str, value: Any) -> Any:
+    """把空串或已被删除的模型名折叠成「跟随全局」，并打一次 warning。"""
+    text = str(value or "").strip()
+    if not text or text == FOLLOW_GLOBAL:
+        return _DEFAULT_MODEL
+    if _MODEL_CHOICES and text not in _MODEL_CHOICES:
+        logger.warning("配置 %s=%r 不在模型目录中（可能已被删除），已回退为%s。", name, text, _DEFAULT_MODEL)
+        return _DEFAULT_MODEL
+    return text
+
+
+def _drop_unknown_rules(section: str, rows: Any) -> Any:
+    """丢掉逐行规则里模型已不存在的行，避免 Literal 校验导致整份配置加载失败。"""
+    if not isinstance(rows, list) or not _MODEL_CHOICES:
+        return rows
+    kept: List[Any] = []
+    for row in rows:
+        model_value = row.get("model") if isinstance(row, Mapping) else getattr(row, "model", "")
+        if str(model_value or "").strip() in _MODEL_CHOICES:
+            kept.append(row)
+        else:
+            logger.warning("丢弃 %s 中模型不存在的规则：model=%r（模型目录中无此模型）", section, model_value)
+    return kept
+
+
 def _rules_to_mapping(section: str, value: Any) -> Any:
     """把旧版 {key: model} 表转换成逐行列表；已经是列表的原样返回。"""
     if isinstance(value, list):
@@ -381,26 +414,17 @@ def _rules_to_mapping(section: str, value: Any) -> Any:
     return rows
 
 
-class RoutingSettings(PluginConfigBase):
-    """按会话选择 replyer 模型。"""
+class GroupRoutingSettings(PluginConfigBase):
+    """群聊会话使用哪个 replyer 模型。"""
 
-    __ui_label__: ClassVar[str] = "回复模型路由"
+    __ui_label__: ClassVar[str] = "群聊路由"
+    __ui_order__: ClassVar[int] = 2
 
     default_group_model: DefaultModelName = Field(
         default=_DEFAULT_MODEL,
-        description="群聊未匹配到具体群号时使用的模型；跟随全局表示不覆盖。",
+        description="群聊未匹配到具体会话时使用的模型；跟随全局表示不覆盖。",
         json_schema_extra={
             "label": "群聊默认模型",
-            "hint": _FOLLOW_GLOBAL_HINT,
-            "i18n": _FOLLOW_GLOBAL_I18N,
-        },
-    )
-
-    default_private_model: DefaultModelName = Field(
-        default=_DEFAULT_MODEL,
-        description="私聊未匹配到具体 QQ 号时使用的模型；跟随全局表示不覆盖。",
-        json_schema_extra={
-            "label": "私聊默认模型",
             "hint": _FOLLOW_GLOBAL_HINT,
             "i18n": _FOLLOW_GLOBAL_I18N,
         },
@@ -435,6 +459,38 @@ class RoutingSettings(PluginConfigBase):
         },
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_legacy_tables(cls, data: Any) -> Any:
+        """兼容旧版的表格式逐群配置，并折叠空串与已删除的模型名。"""
+        if not isinstance(data, Mapping):
+            return data
+        upgraded = dict(data)
+        if "group_models" in upgraded:
+            upgraded["group_models"] = _rules_to_mapping("group_models", upgraded["group_models"])
+            upgraded["group_models"] = _drop_unknown_rules("group_models", upgraded["group_models"])
+        for name in ("default_group_model", "group_model"):
+            if name in upgraded:
+                upgraded[name] = _normalize_model_value(name, upgraded[name])
+        return upgraded
+
+
+class PrivateRoutingSettings(PluginConfigBase):
+    """私聊会话使用哪个 replyer 模型。"""
+
+    __ui_label__: ClassVar[str] = "私聊路由"
+    __ui_order__: ClassVar[int] = 3
+
+    default_private_model: DefaultModelName = Field(
+        default=_DEFAULT_MODEL,
+        description="私聊未匹配到具体会话时使用的模型；跟随全局表示不覆盖。",
+        json_schema_extra={
+            "label": "私聊默认模型",
+            "hint": _FOLLOW_GLOBAL_HINT,
+            "i18n": _FOLLOW_GLOBAL_I18N,
+        },
+    )
+
     private_targets: List[UserTarget] = Field(
         default_factory=list,
         description="从用户列表中选择要单独指定模型的私聊，可多选。",
@@ -464,53 +520,111 @@ class RoutingSettings(PluginConfigBase):
         },
     )
 
-    log_selection: bool = Field(
-        default=True,
-        description="每次选择模型时写入一行日志，便于排查。",
-        json_schema_extra={"label": "记录模型选择日志"},
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_legacy_tables(cls, data: Any) -> Any:
+        """兼容旧版的表格式逐 QQ 配置，并折叠空串与已删除的模型名。"""
+        if not isinstance(data, Mapping):
+            return data
+        upgraded = dict(data)
+        if "private_models" in upgraded:
+            upgraded["private_models"] = _rules_to_mapping("private_models", upgraded["private_models"])
+            upgraded["private_models"] = _drop_unknown_rules("private_models", upgraded["private_models"])
+        for name in ("default_private_model", "private_model"):
+            if name in upgraded:
+                upgraded[name] = _normalize_model_value(name, upgraded[name])
+        return upgraded
+
+
+class FallbackSettings(PluginConfigBase):
+    """目标模型失败后的熔断与兜底。"""
+
+    __ui_label__: ClassVar[str] = "兜底与熔断"
+    __ui_order__: ClassVar[int] = 4
+
+    fallback_model: DefaultModelName = Field(
+        default=_DEFAULT_MODEL,
+        description="路由目标模型被熔断时改用的模型；跟随全局表示回落到 MaiBot 全局 replyer 模型列表。",
+        json_schema_extra={
+            "label": "兜底模型",
+            "hint": "目标模型在窗口期内失败次数达到阈值后会被熔断，熔断期间改用这里选的模型；选「跟随全局模型」即回落到全局列表。",
+            "i18n": _FOLLOW_GLOBAL_I18N,
+        },
+    )
+
+    failure_threshold: int = Field(
+        default=2,
+        description="窗口期内累计多少次失败就熔断该模型。",
+        json_schema_extra={
+            "label": "熔断阈值（失败次数）",
+            "hint": "统计窗口内该模型的失败次数达到这个值就熔断。",
+        },
+    )
+
+    failure_window_seconds: int = Field(
+        default=300,
+        description="统计失败次数的窗口长度（秒）。",
+        json_schema_extra={"label": "统计窗口（秒）", "hint": "只统计最近这段时间内的失败次数。"},
+    )
+
+    cooldown_seconds: int = Field(
+        default=300,
+        description="熔断时长（秒）；到期后自动重试原模型。",
+        json_schema_extra={"label": "熔断时长（秒）", "hint": "到期后放行原模型；再次失败会重新熔断。"},
     )
 
     @model_validator(mode="before")
     @classmethod
-    def _upgrade_legacy_tables(cls, data: Any) -> Any:
-        """兼容 v1.0.2 的 `[routing.group_models]` 表，并把空串折成「跟随全局」。"""
+    def _normalize(cls, data: Any) -> Any:
         if not isinstance(data, Mapping):
             return data
         upgraded = dict(data)
-        for section in ("group_models", "private_models"):
-            if section in upgraded:
-                upgraded[section] = _rules_to_mapping(section, upgraded[section])
-        for name in _MODEL_FIELD_NAMES:
-            if name in upgraded:
-                current = upgraded[name]
-                text = str(current or "").strip()
-                if not text or (_MODEL_CHOICES and text not in _MODEL_CHOICES):
-                    if text and text != _DEFAULT_MODEL:
-                        logger.warning(
-                            "配置 %s=%r 不在模型目录中（可能已被删除），已回退为%s。",
-                            name,
-                            text,
-                            _DEFAULT_MODEL,
-                        )
-                    upgraded[name] = _DEFAULT_MODEL
-        for section, key_name in (("group_models", "group_id"), ("private_models", "qq_id")):
-            rows = upgraded.get(section)
-            if not isinstance(rows, list) or not _MODEL_CHOICES:
-                continue
-            kept: List[Any] = []
-            for row in rows:
-                model_value = row.get("model") if isinstance(row, Mapping) else getattr(row, "model", "")
-                if str(model_value or "").strip() in _MODEL_CHOICES:
-                    kept.append(row)
-                else:
-                    logger.warning("丢弃 %s 中模型不存在的规则：model=%r（模型目录中无此模型）", section, model_value)
-            upgraded[section] = kept
+        if "fallback_model" in upgraded:
+            upgraded["fallback_model"] = _normalize_model_value("fallback_model", upgraded["fallback_model"])
         return upgraded
 
 
 class RouterSettings(PluginConfigBase):
     plugin: PluginSettings = Field(default_factory=PluginSettings)
-    routing: RoutingSettings = Field(default_factory=RoutingSettings)
+    group: GroupRoutingSettings = Field(default_factory=GroupRoutingSettings)
+    private: PrivateRoutingSettings = Field(default_factory=PrivateRoutingSettings)
+    fallback: FallbackSettings = Field(default_factory=FallbackSettings)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_sections(cls, data: Any) -> Any:
+        """把 v1.1.0 及更早的 `[routing]` 段拆到 group/private/fallback 三段。"""
+        if not isinstance(data, Mapping):
+            return data
+        upgraded = {key: value for key, value in data.items()}
+
+        legacy = upgraded.pop("routing", None)
+        if isinstance(legacy, Mapping):
+            group_part = dict(upgraded.get("group") or {}) if isinstance(upgraded.get("group"), Mapping) else {}
+            private_part = dict(upgraded.get("private") or {}) if isinstance(upgraded.get("private"), Mapping) else {}
+            plugin_part = dict(upgraded.get("plugin") or {}) if isinstance(upgraded.get("plugin"), Mapping) else {}
+            for key, value in legacy.items():
+                if key in _GROUP_SECTION_KEYS:
+                    group_part.setdefault(key, value)
+                elif key in _PRIVATE_SECTION_KEYS:
+                    private_part.setdefault(key, value)
+                elif key == "log_selection":
+                    plugin_part.setdefault(key, value)
+            upgraded["group"] = group_part
+            upgraded["private"] = private_part
+            upgraded["plugin"] = plugin_part
+
+        # 1.1.0 把熔断参数放在 [plugin] 里，1.2.0 起挪到 [fallback]。
+        plugin_part = upgraded.get("plugin")
+        if isinstance(plugin_part, Mapping):
+            plugin_part = dict(plugin_part)
+            fallback_part = dict(upgraded.get("fallback") or {}) if isinstance(upgraded.get("fallback"), Mapping) else {}
+            for key in _FALLBACK_SECTION_KEYS:
+                if key in plugin_part:
+                    fallback_part.setdefault(key, plugin_part.pop(key))
+            upgraded["plugin"] = plugin_part
+            upgraded["fallback"] = fallback_part
+        return upgraded
 
 
 def targets_to_map(targets: Any, model: Any) -> Dict[str, str]:

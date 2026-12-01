@@ -15,6 +15,10 @@ v1.0.3：
   * 配置里的模型字段改为 host 模型目录驱动的下拉，按群号/QQ 号路由改为逐行列表；
   * 兼容旧版 `[routing.group_models]` 表格式配置。
 
+v1.2.0：
+  * 配置页拆成「插件设置 → 群聊路由 → 私聊路由 → 兜底与熔断」四个分区；
+  * 熔断参数移到 `[fallback]` 段，旧 `[routing]` 段自动迁移。
+
 v1.1.0：
   * 新增模型熔断与兜底：被动读取 MaiBot 日志里的模型失败事件，目标模型在窗口期内
     连续失败就熔断一段时间，期间改用「兜底模型」（或回落到全局 replyer 列表）；
@@ -146,7 +150,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.1.0)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.2.0)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)
@@ -191,9 +195,9 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
             return
         cfg = cast(RouterSettings, self.config)
         health.configure(
-            cfg.plugin.failure_threshold,
-            cfg.plugin.failure_window_seconds,
-            cfg.plugin.cooldown_seconds,
+            cfg.fallback.failure_threshold,
+            cfg.fallback.failure_window_seconds,
+            cfg.fallback.cooldown_seconds,
         )
 
     def _health_log_dirs(self) -> List[str]:
@@ -333,20 +337,20 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
         kind, key = self._lookup_session(session_id)
         chosen = ""
         if kind == "group":
-            picked = targets_to_map(cfg.routing.group_targets, cfg.routing.group_model)
-            overrides = rules_to_map(cfg.routing.group_models, "group_id")
+            picked = targets_to_map(cfg.group.group_targets, cfg.group.group_model)
+            overrides = rules_to_map(cfg.group.group_models, "group_id")
             chosen = str(
                 picked.get(key, "")
                 or overrides.get(key, "")
-                or resolve_model_name(cfg.routing.default_group_model)
+                or resolve_model_name(cfg.group.default_group_model)
             ).strip()
         elif kind == "private":
-            picked = targets_to_map(cfg.routing.private_targets, cfg.routing.private_model)
-            overrides = rules_to_map(cfg.routing.private_models, "qq_id")
+            picked = targets_to_map(cfg.private.private_targets, cfg.private.private_model)
+            overrides = rules_to_map(cfg.private.private_models, "qq_id")
             chosen = str(
                 picked.get(key, "")
                 or overrides.get(key, "")
-                or resolve_model_name(cfg.routing.default_private_model)
+                or resolve_model_name(cfg.private.default_private_model)
             ).strip()
 
         if not chosen:
@@ -354,9 +358,9 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
 
         health: Optional[ModelHealth] = getattr(self, "_health", None)
         if health is not None and health.is_open(chosen):
-            fallback = resolve_model_name(cfg.plugin.fallback_model)
+            fallback = resolve_model_name(cfg.fallback.fallback_model)
             logger.warning(
-                "路由目标模型 %r 处于熔断中（上游连续失败），改用兜底模型 %r。",
+                "路由目标模型 %r 处于熔断中（连续失败），改用兜底模型 %r。",
                 chosen,
                 fallback or "（跟随全局 replyer 模型列表）",
             )
@@ -397,7 +401,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
 
         if not chosen:
             cfg = cast(RouterSettings, self.config)
-            if cfg.routing.log_selection:
+            if cfg.plugin.log_selection:
                 kind, key = self._lookup_session(session_id)
                 logger.info(
                     "replyer 模型路由未命中: session=%s kind=%s key=%r current=%r",
@@ -409,7 +413,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
             return {"action": "continue"}
 
         cfg = cast(RouterSettings, self.config)
-        if cfg.routing.log_selection:
+        if cfg.plugin.log_selection:
             logger.info(
                 "replyer 模型路由: session=%s current=%r -> model=%r",
                 session_id,

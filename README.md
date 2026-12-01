@@ -22,48 +22,47 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 ## 熔断与兜底
 
-被插件显式指定的模型，在 MaiBot 主程序里**没有跨模型 failover**：上游挂掉时它只会在自己身上重试到耗尽，然后整条回复失败。插件因此加了被动熔断：
+被插件显式指定的模型，在 MaiBot 主程序里**没有跨模型 failover**：模型持续报错时只会在自己身上重试到耗尽，然后整条回复失败。插件因此加了被动熔断：
 
 - 从 `<bot>/logs/app_*.log.jsonl` 里读 `llm_models` 的失败事件（`模型 'X' 遇到可重试的HTTP错误…`、`模型 'X' 在遇到 502 错误并用尽重试次数`），只读文件，不额外调用模型、不消耗 token。
 - 某个模型在「统计窗口」内失败次数达到「熔断阈值」就进入熔断；熔断期间命中该模型的会话自动改用「兜底模型」（选「跟随全局模型」则回落到 MaiBot 全局 replyer 列表，由宿主自己跨模型顺延）。
 - 熔断时长到期后自动放行，重新尝试原模型；失败会再次熔断。所有判定只影响命中该模型的会话。
 
-默认值：阈值 2 次 / 窗口 300 秒 / 熔断 300 秒。上游大面积抖动时可以先把阈值调成 1。
+默认值：阈值 2 次 / 窗口 300 秒 / 熔断 300 秒。需要更快切换时可以把阈值调成 1。
 
 ## 配置
 
-平时用 WebUI 的表单就够了；手改 `config.toml` 时是：
+设置页按「插件设置 → 群聊路由 → 私聊路由 → 兜底与熔断」四个分区排列；手改 `config.toml` 时是：
 
 ```toml
 [plugin]
-config_version = "1.1.0"
+config_version = "1.2.0"
 enabled = true
 database_path = ""            # 留空自动探测
 validate_model = true
-merge_system_models = []      # 下拉多选；留空 = 不合并
+merge_system_models = [ "麦麦特调回复", "麦麦特调回复（今日版）" ]  # 只接受单条 system 的上游；留空 = 不合并
+log_selection = true
 
-# 熔断与兜底
+[group]
+default_group_model = "__follow_global__"    # 跟随全局 replyer 模型
+group_targets = []            # [{ platform = "qq", type = "group", id = "群号或 openid", name = "群名" }]
+group_model = "__follow_global__"
+group_models = []             # 进阶写法：{ model = "模型名", group_id = "群号" }
+
+[private]
+default_private_model = "__follow_global__"  # 跟随全局 replyer 模型
+private_targets = []          # [{ platform = "qq", type = "user", id = "QQ号", name = "昵称" }]
+private_model = "__follow_global__"
+private_models = []           # 进阶写法：{ model = "模型名", qq_id = "QQ 号" }
+
+[fallback]
 fallback_model = "__follow_global__"   # 熔断期间改用的模型；跟随全局 = 回落到全局 replyer 列表
 failure_threshold = 2                  # 窗口内失败多少次就熔断
 failure_window_seconds = 300           # 统计窗口（秒）
 cooldown_seconds = 300                 # 熔断时长（秒）
-
-[routing]
-default_group_model = "__follow_global__"    # 跟随全局 replyer 模型
-default_private_model = "__follow_global__"  # 跟随全局 replyer 模型
-log_selection = true
-
-# 选择器写法：选中的会话统一使用下面的模型
-group_targets = []            # [{ platform = "qq", type = "group", id = "群号或 openid", name = "群名" }]
-group_model = "__follow_global__"
-private_targets = []          # [{ platform = "qq", type = "user", id = "QQ号", name = "昵称" }]
-private_model = "__follow_global__"
-
-# 进阶写法：逐行添加
-group_models = []             # { model = "模型名", group_id = "群号" }
-private_models = []           # { model = "模型名", qq_id = "QQ 号" }
 ```
 
+> 旧版 `[routing]` 段与放在 `[plugin]` 里的熔断参数会在加载时自动迁移到上面的分区，旧配置不用改。
 > `__follow_global__` 是「跟随全局模型」的占位值，手写 `""` 或省略该键也会被当成它。
 
 逐行写法（等价于 WebUI 里加的每一行）：
