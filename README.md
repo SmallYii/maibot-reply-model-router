@@ -2,6 +2,12 @@
 
 MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另外可为只接受单条 system 的上游合并多条 `SystemMessageItem`。不改 MaiBot 核心代码。
 
+## 安装
+
+1. 从 [Releases](https://github.com/SmallYii/maibot-reply-model-router/releases) 下载最新 zip；
+2. MaiBot WebUI →「插件」→ 上传插件（或解压到 `plugins/maibot-reply-model-router/`）；
+3. 重启后日志出现 `群聊/私聊回复模型路由已加载` 即成功，插件设置页可直接下拉选模型。
+
 ## 怎么用
 
 设置页里两套写法，任选其一：
@@ -12,14 +18,6 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 优先级：目标选择器 > 逐行列表 > 群聊/私聊默认模型；都没有则跟随 MaiBot 全局 replyer 模型。
 
-## 新增模型后不必重启
-
-模型下拉选项来自宿主模型目录 `model_catalog.toml`。每次打开插件配置页（以及每次保存前的校验），
-插件都会比对这份文件的路径、修改时间与大小；文件变了就立刻重建下拉选项。
-
-所以在 WebUI 里加完模型，回到插件设置页刷新一下，就能在新下拉里看到它，选好保存即可生效，
-**不需要重启 MaiBot**。
-
 ## 路径自动识别
 
 插件不写死 `/MaiMBot`：先推断 bot 实例目录（插件 `data_dir` 向上、插件自身目录向上、进程 cwd、
@@ -28,7 +26,7 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 找不到数据库时日志会打印完整候选列表，也可以在配置里把 `database_path` 直接填成绝对路径；
 找不到模型目录时，模型字段会降级为手动填写，设置页顶部的「模型目录」一栏显示实际读取的路径。
 
-## 熔断与兜底
+## 熔断和兜底
 
 被插件显式指定的模型，在 MaiBot 主程序里**没有跨模型 failover**：模型持续报错时只会在自己身上重试到耗尽，然后整条回复失败。插件因此加了被动熔断：
 
@@ -107,10 +105,3 @@ qq_id = "QQ号"
 - 模型名错：`路由目标模型 'xxx' 不在 host 模型目录中` → 对照 `model_catalog.toml`
 - 加载成功：`群聊/私聊回复模型路由已加载`
 - 模型目录：设置页「模型目录」一栏显示实际读取的路径；显示「未找到」时模型需手动填写
-
-
-## 安装
-
-1. 从 [Releases](https://github.com/SmallYii/maibot-reply-model-router/releases) 下载最新 zip；
-2. MaiBot WebUI →「插件」→ 上传插件（或解压到 `plugins/maibot-reply-model-router/`）；
-3. 重启后日志出现 `群聊/私聊回复模型路由已加载` 即成功，插件设置页可直接下拉选模型。
