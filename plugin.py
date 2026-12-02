@@ -42,6 +42,7 @@ from pathlib import Path
 
 from maibot_sdk import HookHandler, MaiBotPlugin
 
+from . import config as config_mod
 from .config import RouterSettings, resolve_model_name, rules_to_map, targets_to_map
 from .health import LogWatcher, ModelHealth
 
@@ -140,6 +141,22 @@ def _catalog_candidates(ctx: Any = None) -> List[str]:
 class ReplyModelRouterPlugin(MaiBotPlugin):
     config_model: ClassVar[type[RouterSettings]] = RouterSettings
 
+    @classmethod
+    def get_config_model(cls) -> type[RouterSettings]:
+        """返回配置模型；顺便按模型目录的修改时间刷新下拉选项。
+
+        WebUI 打开配置页、校验配置时宿主都会走这里，因此新增模型后重新打开配置页
+        即可看到，不需要重启 MaiBot。
+
+        Returns:
+            type[RouterSettings]: 当前生效的配置模型类。
+        """
+        try:
+            config_mod.refresh_models()
+        except Exception as exc:  # pragma: no cover - 刷新失败不应影响配置页
+            logger.debug("刷新模型下拉选项失败: %s", exc)
+        return config_mod.RouterSettings
+
     # session_id -> (expires_at, kind, key)
     _session_cache: Dict[str, Tuple[float, str, str]] = {}
     # 解析后的数据库路径缓存
@@ -150,7 +167,7 @@ class ReplyModelRouterPlugin(MaiBotPlugin):
     _warned: ClassVar[set] = set()
 
     async def on_load(self) -> None:
-        logger.info("群聊/私聊回复模型路由已加载 (v1.2.0)")
+        logger.info("群聊/私聊回复模型路由已加载 (v1.2.1)")
         self._session_cache = {}
         ReplyModelRouterPlugin._db_path_cache = ("", 0.0)
         ReplyModelRouterPlugin._model_cache = (set(), 0.0)

@@ -12,6 +12,14 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 优先级：目标选择器 > 逐行列表 > 群聊/私聊默认模型；都没有则跟随 MaiBot 全局 replyer 模型。
 
+## 新增模型后不必重启
+
+模型下拉选项来自宿主模型目录 `model_catalog.toml`。每次打开插件配置页（以及每次保存前的校验），
+插件都会比对这份文件的路径、修改时间与大小；文件变了就立刻重建下拉选项。
+
+所以在 WebUI 里加完模型，回到插件设置页刷新一下，就能在新下拉里看到它，选好保存即可生效，
+**不需要重启 MaiBot**。
+
 ## 路径自动识别
 
 插件不写死 `/MaiMBot`：先推断 bot 实例目录（插件 `data_dir` 向上、插件自身目录向上、进程 cwd、
@@ -36,7 +44,7 @@ MaiBot 插件：按群聊 / 私聊为 Maisaka replyer 指定不同模型，另�
 
 ```toml
 [plugin]
-config_version = "1.2.0"
+config_version = "1.2.1"
 enabled = true
 database_path = ""            # 留空自动探测
 validate_model = true

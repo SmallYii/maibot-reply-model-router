@@ -1,5 +1,10 @@
 """群聊/私聊回复模型路由配置。
 
+v1.2.1：
+  * 新增 `refresh_models()`：WebUI 每次打开插件配置页都会对比模型目录的修改时间，
+    目录变了就重建下拉选项，新增/删除模型不必再重启 MaiBot；
+  * 「模型目录」诊断项改为动态读取，刷新后立即显示最新路径。
+
 v1.2.0：
   * 配置页拆成四个分区，按「插件设置 → 群聊路由 → 私聊路由 → 兜底与熔断」排列，
     避免所有选项挤在一页；
@@ -39,8 +44,10 @@ v1.0.3：
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Literal, Mapping, Tuple
@@ -241,13 +248,13 @@ class PluginSettings(PluginConfigBase):
     __ui_order__: ClassVar[int] = 1
 
     config_version: str = Field(
-        default="1.2.0",
+        default="1.2.1",
         description="配置版本，请勿手动修改。",
         json_schema_extra={"hidden": True, "disabled": True},
     )
 
     model_catalog: str = Field(
-        default=_CATALOG_SOURCE or "（未找到 model_catalog.toml）",
+        default_factory=lambda: _CATALOG_SOURCE or "（未找到 model_catalog.toml）",
         description="插件读取模型下拉选项所用文件的路径，仅供排查。",
         json_schema_extra={
             "label": "模型目录",
@@ -625,6 +632,53 @@ class RouterSettings(PluginConfigBase):
             upgraded["plugin"] = plugin_part
             upgraded["fallback"] = fallback_part
         return upgraded
+
+
+def _catalog_signature() -> Tuple[str, int, int]:
+    """返回模型目录的（路径, mtime_ns, 大小）签名，用于判断下拉选项是否需要重建。"""
+    for path in _catalog_paths():
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        return str(path), int(stat.st_mtime_ns), int(stat.st_size)
+    return "", 0, 0
+
+
+_CATALOG_SIGNATURE: Tuple[str, int, int] = _catalog_signature()
+
+
+def refresh_models(force: bool = False) -> bool:
+    """模型目录变化时重建模型下拉选项。
+
+    WebUI 每次打开配置页、校验配置时都会调用一次；签名（路径 + 修改时间 + 大小）没变时
+    直接返回，所以新增模型后重新打开配置页即可看到，不需要重启 MaiBot。
+
+    实现方式：配置模型的 Literal 选项在模块导入时就固定了，重新执行本模块（importlib.reload）
+    才会按最新目录重建，因此这里只在目录确实变化时 reload 一次。
+
+    Args:
+        force: 忽略签名缓存，强制重建。
+
+    Returns:
+        bool: 本次是否真的刷新了选项。
+    """
+    global _CATALOG_SIGNATURE
+
+    signature = _catalog_signature()
+    if not force and signature == _CATALOG_SIGNATURE:
+        return False
+
+    module = sys.modules.get(__name__)
+    if module is None:  # pragma: no cover - 正常导入时不会发生
+        return False
+    importlib.reload(module)
+    logger.info(
+        "模型下拉选项已刷新：%d 个模型（来源 %s）",
+        len(module._MODEL_CHOICES),
+        module._CATALOG_SOURCE or "未找到 model_catalog.toml",
+    )
+    return True
 
 
 def targets_to_map(targets: Any, model: Any) -> Dict[str, str]:
